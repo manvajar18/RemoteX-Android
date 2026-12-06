@@ -72,6 +72,7 @@ public class DashboardActivity extends AppCompatActivity {
         token = store.getToken();
 
         setContentView(R.layout.activity_dashboard);
+        BottomBar.attach(this, BottomBar.HEALTH);
 
         serverText = findViewById(R.id.tvServer);
         statusText = findViewById(R.id.tvStatus);

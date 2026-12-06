@@ -111,6 +111,7 @@ public class RemoteActivity extends AppCompatActivity {
         token = store.getToken();
 
         setContentView(R.layout.activity_remote);
+        BottomBar.attach(this, BottomBar.REMOTE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
 

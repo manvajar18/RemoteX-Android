@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Colors -->
+    <color name="rx_background">#0B1220</color>
+    <color name="rx_card">#131C2E</color>
+    <color name="rx_track">#232E45</color>
+    <color name="rx_text">#FFFFFF</color>
+    <color name="rx_text_secondary">#9AA7BF</color>
+    <color name="rx_green">#4ADE80</color>
+    <color name="rx_amber">#FBBF24</color>
+    <color name="rx_red">#F87171</color>
+
+    <!-- Strings -->
+    <string name="rx_title">PC Health</string>
+    <string name="rx_disconnect">Disconnect</string>
+
+    <!-- Card style -->
+    <style name="RxCard">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginBottom">12dp</item>
+        <item name="android:background">@drawable/bg_card</item>
+        <item name="android:padding">18dp</item>
+    </style>
+</resources>

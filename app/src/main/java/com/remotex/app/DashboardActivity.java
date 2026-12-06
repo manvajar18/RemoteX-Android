@@ -1,12 +1,16 @@
 package com.remotex.app;
 
+import android.annotation.SuppressLint;
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+
 import androidx.appcompat.app.AppCompatActivity;
 
 import org.json.JSONException;
@@ -21,6 +25,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
+@SuppressLint("SetTextI18n")
 public class DashboardActivity extends AppCompatActivity {
 
     private static final long REFRESH_MS = 3000;
@@ -30,9 +35,21 @@ public class DashboardActivity extends AppCompatActivity {
             .build();
     private final Handler handler = new Handler(Looper.getMainLooper());
 
-    private String server, token;
-    private TextView tvServer, tvStatus, tvCpu, tvRam, tvDisk, tvBattery;
-    private ProgressBar pbCpu, pbRam, pbDisk, pbBattery;
+    private TokenStore store;
+    private String server;
+    private String token;
+    private boolean ready = false;
+
+    private TextView serverText;
+    private TextView statusText;
+    private TextView cpuText;
+    private TextView ramText;
+    private TextView diskText;
+    private TextView batteryText;
+    private ProgressBar cpuBar;
+    private ProgressBar ramBar;
+    private ProgressBar diskBar;
+    private ProgressBar batteryBar;
 
     private final Runnable poller = new Runnable() {
         @Override
@@ -45,49 +62,82 @@ public class DashboardActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        store = new TokenStore(this);
+        if (!store.isPaired()) {
+            goToPairing(null);
+            return;
+        }
+        server = store.getServer();
+        token = store.getToken();
+
         setContentView(R.layout.activity_dashboard);
 
-        server = getIntent().getStringExtra("server");
-        token = getIntent().getStringExtra("token");
+        serverText = findViewById(R.id.tvServer);
+        statusText = findViewById(R.id.tvStatus);
+        cpuText = findViewById(R.id.tvCpu);
+        ramText = findViewById(R.id.tvRam);
+        diskText = findViewById(R.id.tvDisk);
+        batteryText = findViewById(R.id.tvBattery);
+        cpuBar = findViewById(R.id.pbCpu);
+        ramBar = findViewById(R.id.pbRam);
+        diskBar = findViewById(R.id.pbDisk);
+        batteryBar = findViewById(R.id.pbBattery);
 
-        tvServer = findViewById(R.id.tvServer);
-        tvStatus = findViewById(R.id.tvStatus);
-        tvCpu = findViewById(R.id.tvCpu);
-        tvRam = findViewById(R.id.tvRam);
-        tvDisk = findViewById(R.id.tvDisk);
-        tvBattery = findViewById(R.id.tvBattery);
-        pbCpu = findViewById(R.id.pbCpu);
-        pbRam = findViewById(R.id.pbRam);
-        pbDisk = findViewById(R.id.pbDisk);
-        pbBattery = findViewById(R.id.pbBattery);
+        serverText.setText("Paired as " + store.getName() + "\n" + server);
 
-        tvServer.setText("Connected to " + server);
+        Button disconnectButton = findViewById(R.id.btnDisconnect);
+        disconnectButton.setOnClickListener(v -> {
+            handler.removeCallbacks(poller);
+            store.clear();
+            goToPairing("Disconnected. Pair again to reconnect.");
+        });
+
+        ready = true;
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        handler.post(poller);          // start refreshing
+        if (ready) {
+            handler.post(poller);
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        handler.removeCallbacks(poller); // stop when screen is not visible
+        handler.removeCallbacks(poller);
+    }
+
+    private void goToPairing(String message) {
+        Intent intent = new Intent(this, PairingActivity.class);
+        if (message != null) {
+            intent.putExtra("message", message);
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
     }
 
     private void fetchStats() {
-        Request request = new Request.Builder()
-                .url(server + "/system/stats")
-                .header("Authorization", "Bearer " + token)
-                .build();
+        Request request;
+        try {
+            request = new Request.Builder()
+                    .url(server + "/system/stats")
+                    .header("Authorization", "Bearer " + token)
+                    .build();
+        } catch (IllegalArgumentException e) {
+            statusText.setText("Invalid saved server address");
+            return;
+        }
 
         client.newCall(request).enqueue(new Callback() {
             @Override
             public void onFailure(Call call, IOException e) {
                 runOnUiThread(() -> {
                     if (!isFinishing()) {
-                        tvStatus.setText("Connection lost, retrying...");
+                        statusText.setText("Connection lost, retrying...");
                     }
                 });
             }
@@ -103,56 +153,53 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     private void handleResponse(int code, String body) {
-        if (isFinishing()) return;
+        if (isFinishing()) {
+            return;
+        }
 
         if (code == 401) {
             handler.removeCallbacks(poller);
-            tvStatus.setText("Token rejected (401). Go back and log in again.");
+            store.clear();
+            goToPairing("This device was revoked or its token is no longer valid. Pair again.");
             return;
         }
         if (code != 200) {
-            tvStatus.setText("Server error: " + code);
+            statusText.setText("Server error: " + code);
             return;
         }
 
         try {
             JSONObject json = new JSONObject(body);
 
-            double cpu = json.getDouble("cpu_percent");
-            double ram = json.getDouble("ram_percent");
-            double disk = json.getDouble("disk_percent");
-
-            show(tvCpu, pbCpu, "CPU", cpu);
-            show(tvRam, pbRam, "RAM", ram);
-            show(tvDisk, pbDisk, "Disk (C:)", disk);
+            show(cpuText, cpuBar, "CPU", json.getDouble("cpu_percent"));
+            show(ramText, ramBar, "RAM", json.getDouble("ram_percent"));
+            show(diskText, diskBar, "Disk (C:)", json.getDouble("disk_percent"));
 
             if (json.isNull("battery_percent")) {
-                tvBattery.setText("Battery: not available");
-                pbBattery.setProgress(0);
+                batteryText.setText("Battery: not available");
+                batteryBar.setProgress(0);
             } else {
                 double battery = json.getDouble("battery_percent");
                 boolean charging = json.optBoolean("charging", false);
-                String label = "Battery" + (charging ? " (charging)" : "");
-                show(tvBattery, pbBattery, label, battery);
-                // for battery, LOW is bad, so reverse the colour
-                pbBattery.setProgressTintList(ColorStateList.valueOf(
-                        battery < 20 ? Color.parseColor("#F87171")
-                                : battery < 50 ? Color.parseColor("#FBBF24")
-                                : Color.parseColor("#4ADE80")));
+                show(batteryText, batteryBar,
+                        "Battery" + (charging ? " (charging)" : ""), battery);
+                int color = battery < 20 ? Color.parseColor("#F87171")
+                        : battery < 50 ? Color.parseColor("#FBBF24")
+                        : Color.parseColor("#4ADE80");
+                batteryBar.setProgressTintList(ColorStateList.valueOf(color));
             }
-
-            tvStatus.setText("Live, refreshing every 3 seconds");
+            statusText.setText("Live, refreshing every 3 seconds");
         } catch (JSONException e) {
-            tvStatus.setText("Unexpected data from server");
+            statusText.setText("Unexpected data from server");
         }
     }
 
     private void show(TextView label, ProgressBar bar, String name, double percent) {
         label.setText(name + ": " + Math.round(percent) + "%");
         bar.setProgress((int) Math.round(percent));
-        bar.setProgressTintList(ColorStateList.valueOf(
-                percent >= 85 ? Color.parseColor("#F87171")
-                        : percent >= 60 ? Color.parseColor("#FBBF24")
-                        : Color.parseColor("#4ADE80")));
+        int color = percent >= 85 ? Color.parseColor("#F87171")
+                : percent >= 60 ? Color.parseColor("#FBBF24")
+                : Color.parseColor("#4ADE80");
+        bar.setProgressTintList(ColorStateList.valueOf(color));
     }
 }

@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="#0B1220"
+    android:fitsSystemWindows="true"
     android:orientation="vertical"
     android:padding="24dp"
-    android:fitsSystemWindows="true">
+    tools:ignore="HardcodedText">
 
     <TextView
         android:id="@+id/tvServer"
@@ -32,7 +34,6 @@
         android:textColor="#9FB3C8"
         android:textSize="12sp" />
 
-    <!-- CPU -->
     <TextView
         android:id="@+id/tvCpu"
         android:layout_width="wrap_content"
@@ -50,7 +51,6 @@
         android:layout_marginTop="6dp"
         android:max="100" />
 
-    <!-- RAM -->
     <TextView
         android:id="@+id/tvRam"
         android:layout_width="wrap_content"
@@ -68,7 +68,6 @@
         android:layout_marginTop="6dp"
         android:max="100" />
 
-    <!-- Disk -->
     <TextView
         android:id="@+id/tvDisk"
         android:layout_width="wrap_content"
@@ -86,7 +85,6 @@
         android:layout_marginTop="6dp"
         android:max="100" />
 
-    <!-- Battery -->
     <TextView
         android:id="@+id/tvBattery"
         android:layout_width="wrap_content"
@@ -103,4 +101,11 @@
         android:layout_height="14dp"
         android:layout_marginTop="6dp"
         android:max="100" />
+
+    <Button
+        android:id="@+id/btnDisconnect"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="36dp"
+        android:text="Disconnect this device" />
 </LinearLayout>

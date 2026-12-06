@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+
 import androidx.appcompat.app.AppCompatActivity;
 
 @SuppressLint("CustomSplashScreen")
@@ -15,9 +16,12 @@ public class SplashActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_splash);
 
+        final boolean paired = new TokenStore(this).isPaired();
+
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            startActivity(new Intent(SplashActivity.this, LoginActivity.class));
+            Class<?> next = paired ? DashboardActivity.class : PairingActivity.class;
+            startActivity(new Intent(SplashActivity.this, next));
             finish();
-        }, 1500);
+        }, 1200);
     }
 }

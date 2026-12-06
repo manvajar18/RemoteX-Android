@@ -9,10 +9,22 @@
     <color name="rx_green">#4ADE80</color>
     <color name="rx_amber">#FBBF24</color>
     <color name="rx_red">#F87171</color>
+    <color name="rx_hint">#8391AA</color>
+    <color name="rx_on_green">#06220F</color>
 
-    <!-- Strings -->
+    <!-- Dashboard strings -->
     <string name="rx_title">PC Health</string>
     <string name="rx_disconnect">Disconnect</string>
+
+    <!-- Pairing strings -->
+    <string name="rx_pair_title">Pair with your PC</string>
+    <string name="rx_pair_subtitle">On your laptop, generate a pairing code, then enter it here.</string>
+    <string name="rx_label_server">Server address</string>
+    <string name="rx_label_code">Pairing code</string>
+    <string name="rx_label_device">Device name</string>
+    <string name="rx_hint_server">http://192.168.1.5:8000</string>
+    <string name="rx_hint_code">6-digit code</string>
+    <string name="rx_pair">Pair</string>
 
     <!-- Card style -->
     <style name="RxCard">

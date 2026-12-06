@@ -86,6 +86,10 @@ public class DashboardActivity extends AppCompatActivity {
 
         serverText.setText("Paired as " + store.getName() + "\n" + server);
 
+        Button remoteButton = findViewById(R.id.btnRemote);
+        remoteButton.setOnClickListener(v ->
+                startActivity(new Intent(DashboardActivity.this, RemoteActivity.class)));
+
         Button disconnectButton = findViewById(R.id.btnDisconnect);
         disconnectButton.setOnClickListener(v -> {
             handler.removeCallbacks(poller);

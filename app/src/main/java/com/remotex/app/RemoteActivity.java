@@ -1,0 +1,440 @@
+package com.remotex.app;
+
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.Intent;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.WindowManager;
+import android.widget.EditText;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+@SuppressLint({"SetTextI18n", "ClickableViewAccessibility"})
+public class RemoteActivity extends AppCompatActivity {
+
+    private static final float SENSITIVITY = 2.0f;        // cursor speed: raise it to move faster
+    private static final float SCROLL_STEP_PX = 28f;      // finger travel for one scroll step
+    private static final long SEND_INTERVAL_MS = 10;      // one move message every 10 ms
+    private static final long PING_EVERY_MS = 2000;       // latency readout
+    private static final long RECONNECT_MS = 1500;
+    private static final long TAP_MAX_MS = 250;
+
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .pingInterval(5, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private TokenStore store;
+    private String server;
+    private String token;
+    private boolean ready = false;
+
+    private TextView linkText;
+    private TextView latencyText;
+    private EditText textInput;
+    private View touchpad;
+
+    private WebSocket socket;
+    private volatile boolean authed = false;
+    private volatile long pingSentAt = 0;
+    private boolean active = false;
+    private int session = 0;
+    private WifiManager.WifiLock wifiLock;
+
+    // touch state (main thread only)
+    private float touchSlop;
+    private float startX, startY, lastX, lastY, lastMidY;
+    private float pendingX, pendingY, scrollAccum;
+    private long downTime;
+    private boolean moved, scrolled, multi;
+
+    private final Runnable sender = new Runnable() {
+        @Override
+        public void run() {
+            flushMove();
+            handler.postDelayed(this, SEND_INTERVAL_MS);
+        }
+    };
+
+    private final Runnable pinger = new Runnable() {
+        @Override
+        public void run() {
+            if (authed) {
+                pingSentAt = System.nanoTime();
+                sendRaw("{\"type\":\"ping\"}");
+            }
+            handler.postDelayed(this, PING_EVERY_MS);
+        }
+    };
+
+    private final Runnable reconnector = this::connect;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        store = new TokenStore(this);
+        if (!store.isPaired()) {
+            goToPairing(null);
+            return;
+        }
+        server = store.getServer();
+        token = store.getToken();
+
+        setContentView(R.layout.activity_remote);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+
+        linkText = findViewById(R.id.linkText);
+        latencyText = findViewById(R.id.latencyText);
+        textInput = findViewById(R.id.textInput);
+        touchpad = findViewById(R.id.touchpad);
+        touchpad.setOnTouchListener(this::onTouchpad);
+
+        findViewById(R.id.btnLeft).setOnClickListener(v -> sendClick("left"));
+        findViewById(R.id.btnRight).setOnClickListener(v -> sendClick("right"));
+        findViewById(R.id.btnSend).setOnClickListener(v -> sendTyped());
+
+        bindKey(R.id.keyEsc, "esc");
+        bindKey(R.id.keyTab, "tab");
+        bindKey(R.id.keyBackspace, "backspace");
+        bindKey(R.id.keyEnter, "enter");
+        bindKey(R.id.keyLeft, "left");
+        bindKey(R.id.keyUp, "up");
+        bindKey(R.id.keyDown, "down");
+        bindKey(R.id.keyRight, "right");
+
+        ready = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!ready) {
+            return;
+        }
+        active = true;
+        acquireWifiLock();
+        handler.post(sender);
+        handler.post(pinger);
+        connect();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (!ready) {
+            return;
+        }
+        active = false;
+        handler.removeCallbacks(sender);
+        handler.removeCallbacks(pinger);
+        disconnect();
+        releaseWifiLock();
+        pendingX = 0;
+        pendingY = 0;
+    }
+
+    // ------------------------------------------------------------ touch
+
+    private boolean onTouchpad(View v, MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                startX = e.getX();
+                startY = e.getY();
+                lastX = startX;
+                lastY = startY;
+                downTime = e.getEventTime();
+                moved = false;
+                scrolled = false;
+                multi = false;
+                scrollAccum = 0;
+                return true;
+
+            case MotionEvent.ACTION_POINTER_DOWN:
+                if (e.getPointerCount() == 2) {
+                    multi = true;
+                    lastMidY = (e.getY(0) + e.getY(1)) / 2f;
+                }
+                return true;
+
+            case MotionEvent.ACTION_MOVE:
+                if (multi) {
+                    if (e.getPointerCount() >= 2) {
+                        float midY = (e.getY(0) + e.getY(1)) / 2f;
+                        scrollAccum += midY - lastMidY;
+                        lastMidY = midY;
+                        int steps = (int) (scrollAccum / SCROLL_STEP_PX);
+                        if (steps != 0) {
+                            scrollAccum -= steps * SCROLL_STEP_PX;
+                            scrolled = true;
+                            sendRaw("{\"type\":\"scroll\",\"dy\":" + steps + "}");
+                        }
+                    }
+                    return true;
+                }
+                float x = e.getX();
+                float y = e.getY();
+                if (!moved && Math.hypot(x - startX, y - startY) > touchSlop) {
+                    moved = true;
+                }
+                if (moved && authed) {
+                    pendingX += (x - lastX) * SENSITIVITY;
+                    pendingY += (y - lastY) * SENSITIVITY;
+                }
+                lastX = x;
+                lastY = y;
+                return true;
+
+            case MotionEvent.ACTION_UP:
+                long duration = e.getEventTime() - downTime;
+                if (multi) {
+                    if (!scrolled && duration < TAP_MAX_MS + 150) {
+                        sendClick("right");
+                    }
+                } else if (!moved && duration < TAP_MAX_MS) {
+                    sendClick("left");
+                }
+                multi = false;
+                scrollAccum = 0;
+                v.performClick();
+                return true;
+
+            case MotionEvent.ACTION_CANCEL:
+                multi = false;
+                scrollAccum = 0;
+                return true;
+
+            default:
+                return true;
+        }
+    }
+
+    private void flushMove() {
+        if (!authed) {
+            return;
+        }
+        int dx = Math.round(pendingX);
+        int dy = Math.round(pendingY);
+        if (dx == 0 && dy == 0) {
+            return;
+        }
+        pendingX -= dx;
+        pendingY -= dy;
+        sendRaw("{\"type\":\"move\",\"dx\":" + dx + ",\"dy\":" + dy + "}");
+    }
+
+    // ------------------------------------------------------------ actions
+
+    private void sendClick(String button) {
+        sendRaw("{\"type\":\"click\",\"button\":\"" + button + "\"}");
+        touchpad.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    private void sendTyped() {
+        String text = textInput.getText().toString();
+        if (text.isEmpty()) {
+            return;
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "type");
+            o.put("text", text);
+            sendRaw(o.toString());
+            textInput.setText("");
+        } catch (JSONException ignored) {
+            // cannot happen with plain strings
+        }
+    }
+
+    private void bindKey(int viewId, String key) {
+        findViewById(viewId).setOnClickListener(
+                v -> sendRaw("{\"type\":\"key\",\"key\":\"" + key + "\"}"));
+    }
+
+    private void sendRaw(String json) {
+        WebSocket s = socket;
+        if (s != null && authed) {
+            s.send(json);
+        }
+    }
+
+    // ------------------------------------------------------------ connection
+
+    private void connect() {
+        if (!active) {
+            return;
+        }
+        final int mySession = ++session;
+        authed = false;
+
+        Request request;
+        try {
+            request = new Request.Builder().url(server + "/ws/input").build();
+        } catch (IllegalArgumentException e) {
+            setLink("Invalid saved server address");
+            return;
+        }
+        setLink("Connecting...");
+
+        socket = client.newWebSocket(request, new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket ws, Response response) {
+                if (mySession != session) {
+                    return;
+                }
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("type", "auth");
+                    o.put("token", token);
+                    ws.send(o.toString());
+                } catch (JSONException ignored) {
+                    // cannot happen with plain strings
+                }
+            }
+
+            @Override
+            public void onMessage(WebSocket ws, String text) {
+                if (mySession != session) {
+                    return;
+                }
+                handleMessage(text);
+            }
+
+            @Override
+            public void onClosing(WebSocket ws, int code, String reason) {
+                ws.close(1000, null);
+                if (mySession != session) {
+                    return;
+                }
+                authed = false;
+                runOnUiThread(() -> {
+                    if (code == 1008) {
+                        onRejected();
+                    } else {
+                        setLink("Disconnected, reconnecting...");
+                        scheduleReconnect();
+                    }
+                });
+            }
+
+            @Override
+            public void onFailure(WebSocket ws, Throwable t, Response response) {
+                if (mySession != session) {
+                    return;
+                }
+                authed = false;
+                runOnUiThread(() -> {
+                    setLink("Connection lost, retrying...");
+                    scheduleReconnect();
+                });
+            }
+        });
+    }
+
+    private void handleMessage(String text) {
+        try {
+            JSONObject o = new JSONObject(text);
+            String type = o.optString("type");
+            if ("auth_ok".equals(type)) {
+                authed = true;
+                runOnUiThread(() -> setLink("Connected"));
+            } else if ("pong".equals(type)) {
+                final long ms = (System.nanoTime() - pingSentAt) / 1_000_000L;
+                runOnUiThread(() -> latencyText.setText(ms + " ms"));
+            } else if ("error".equals(type)) {
+                final String detail = o.optString("detail", "error");
+                runOnUiThread(() -> setLink("Laptop says: " + detail));
+            }
+        } catch (JSONException ignored) {
+            // ignore malformed messages
+        }
+    }
+
+    private void disconnect() {
+        session++;
+        authed = false;
+        handler.removeCallbacks(reconnector);
+        WebSocket s = socket;
+        socket = null;
+        if (s != null) {
+            s.close(1000, "leaving");
+        }
+    }
+
+    private void scheduleReconnect() {
+        handler.removeCallbacks(reconnector);
+        if (active) {
+            handler.postDelayed(reconnector, RECONNECT_MS);
+        }
+    }
+
+    private void onRejected() {
+        disconnect();
+        store.clear();
+        goToPairing("This device was revoked or its token is no longer valid. Pair again.");
+    }
+
+    private void setLink(String text) {
+        linkText.setText(text);
+    }
+
+    private void goToPairing(String message) {
+        Intent intent = new Intent(this, PairingActivity.class);
+        if (message != null) {
+            intent.putExtra("message", message);
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
+    }
+
+    // ------------------------------------------------------------ Wi-Fi lock
+
+    @SuppressWarnings("deprecation")
+    private void acquireWifiLock() {
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext()
+                    .getSystemService(Context.WIFI_SERVICE);
+            if (wm == null) {
+                return;
+            }
+            int mode = Build.VERSION.SDK_INT >= 29
+                    ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                    : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+            wifiLock = wm.createWifiLock(mode, "RemoteX:touchpad");
+            wifiLock.setReferenceCounted(false);
+            wifiLock.acquire();
+        } catch (Exception ignored) {
+            // the lock is only an optimisation
+        }
+    }
+
+    private void releaseWifiLock() {
+        if (wifiLock != null && wifiLock.isHeld()) {
+            wifiLock.release();
+        }
+        wifiLock = null;
+    }
+}

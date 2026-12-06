@@ -151,6 +151,13 @@
                 android:progressDrawable="@drawable/bg_progress" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/btnRemote"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="28dp"
+            android:text="Remote control" />
+
         <!-- Disconnect -->
         <androidx.appcompat.widget.AppCompatButton
             android:id="@+id/btnDisconnect"

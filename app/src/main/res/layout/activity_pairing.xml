@@ -3,10 +3,9 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/rx_background"
+    android:background="#0B1220"
     android:fillViewport="true"
-    android:fitsSystemWindows="true"
-    tools:context=".PairingActivity">
+    android:fitsSystemWindows="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -14,151 +13,149 @@
         android:orientation="vertical"
         android:padding="24dp">
 
-        <!-- Logo -->
-        <ImageView
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:layout_marginTop="32dp"
-            android:background="@drawable/bg_logo"
-            android:contentDescription="@null"
-            android:padding="14dp"
-            android:src="@drawable/ic_pc" />
-
-        <!-- Title -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:text="@string/rx_pair_title"
-            android:textColor="@color/rx_text"
+            android:layout_marginTop="40dp"
+            android:text="Pair with your PC"
+            android:textColor="#FFFFFF"
             android:textSize="32sp"
             android:textStyle="bold" />
 
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:layout_marginBottom="28dp"
-            android:text="@string/rx_pair_subtitle"
-            android:textColor="@color/rx_text_secondary"
+            android:text="On your laptop, generate a pairing code, then enter it here."
+            android:textColor="#94A3B8"
             android:textSize="15sp" />
 
         <!-- Server address -->
         <LinearLayout
-            style="@style/RxCard"
-            android:layout_marginBottom="14dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:background="@drawable/bg_field"
             android:orientation="vertical"
-            android:paddingTop="12dp"
-            android:paddingBottom="8dp">
+            android:padding="16dp">
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:labelFor="@+id/serverField"
-                android:text="@string/rx_label_server"
-                android:textColor="@color/rx_text_secondary"
-                android:textSize="12sp" />
+                android:text="Server address"
+                android:textColor="#94A3B8"
+                android:textSize="13sp" />
 
             <EditText
                 android:id="@+id/serverField"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:autofillHints="none"
                 android:background="@null"
-                android:hint="@string/rx_hint_server"
+                android:gravity="start|center_vertical"
+                android:hint="http://192.168.1.10:8000"
                 android:importantForAutofill="no"
                 android:inputType="textUri"
                 android:minHeight="48dp"
-                android:textColor="@color/rx_text"
-                android:textColorHint="@color/rx_hint"
-                android:textSize="17sp"
-                tools:text="http://192.168.1.5:8000" />
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:singleLine="true"
+                android:textAlignment="viewStart"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#475569"
+                android:textSize="16sp" />
         </LinearLayout>
 
         <!-- Pairing code -->
         <LinearLayout
-            style="@style/RxCard"
-            android:layout_marginBottom="14dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_field"
             android:orientation="vertical"
-            android:paddingTop="12dp"
-            android:paddingBottom="8dp">
+            android:padding="16dp">
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:labelFor="@+id/codeField"
-                android:text="@string/rx_label_code"
-                android:textColor="@color/rx_text_secondary"
-                android:textSize="12sp" />
+                android:text="Pairing code"
+                android:textColor="#94A3B8"
+                android:textSize="13sp" />
 
             <EditText
                 android:id="@+id/codeField"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:autofillHints="none"
                 android:background="@null"
-                android:hint="@string/rx_hint_code"
+                android:gravity="start|center_vertical"
+                android:hint="6-digit code"
                 android:importantForAutofill="no"
                 android:inputType="number"
                 android:maxLength="6"
                 android:minHeight="48dp"
-                android:textColor="@color/rx_text"
-                android:textColorHint="@color/rx_hint"
-                android:textSize="17sp" />
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:singleLine="true"
+                android:textAlignment="viewStart"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#475569"
+                android:textSize="16sp" />
         </LinearLayout>
 
         <!-- Device name -->
         <LinearLayout
-            style="@style/RxCard"
-            android:layout_marginBottom="14dp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_field"
             android:orientation="vertical"
-            android:paddingTop="12dp"
-            android:paddingBottom="8dp">
+            android:padding="16dp">
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:labelFor="@+id/nameField"
-                android:text="@string/rx_label_device"
-                android:textColor="@color/rx_text_secondary"
-                android:textSize="12sp" />
+                android:text="Device name"
+                android:textColor="#94A3B8"
+                android:textSize="13sp" />
 
             <EditText
                 android:id="@+id/nameField"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:autofillHints="none"
                 android:background="@null"
+                android:gravity="start|center_vertical"
+                android:hint="My phone"
                 android:importantForAutofill="no"
                 android:inputType="text"
-                android:maxLength="50"
                 android:minHeight="48dp"
-                android:textColor="@color/rx_text"
-                android:textColorHint="@color/rx_hint"
-                android:textSize="17sp"
-                tools:text="My Phone" />
+                android:paddingStart="0dp"
+                android:paddingEnd="0dp"
+                android:singleLine="true"
+                android:textAlignment="viewStart"
+                android:textColor="#FFFFFF"
+                android:textColorHint="#475569"
+                android:textSize="16sp" />
         </LinearLayout>
 
-        <!-- Pair button -->
-        <androidx.appcompat.widget.AppCompatButton
+        <Button
             android:id="@+id/btnPair"
             android:layout_width="match_parent"
             android:layout_height="56dp"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_button_filled"
-            android:text="@string/rx_pair"
-            android:textAllCaps="false"
-            android:textColor="@color/rx_on_green"
-            android:textSize="17sp"
+            android:layout_marginTop="24dp"
+            android:backgroundTint="#4ADE80"
+            android:text="Pair"
+            android:textColor="#052E16"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
-        <!-- Message (Java sets this) -->
         <TextView
             android:id="@+id/tvStatus"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="18dp"
-            android:gravity="center"
-            android:textColor="@color/rx_amber"
-            android:textSize="14sp"
-            tools:text="Disconnected. Pair again to reconnect." />
-
+            android:layout_marginTop="12dp"
+            android:textColor="#FBBF24"
+            android:textSize="14sp" />
     </LinearLayout>
 </ScrollView>

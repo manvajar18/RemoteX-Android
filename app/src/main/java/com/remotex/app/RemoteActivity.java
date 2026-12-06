@@ -3,6 +3,8 @@ package com.remotex.app;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -14,6 +16,7 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -22,12 +25,14 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.WebSocket;
 import okhttp3.WebSocketListener;
+import okio.ByteString;
 
 @SuppressLint({"SetTextI18n", "ClickableViewAccessibility"})
 public class RemoteActivity extends AppCompatActivity {
@@ -54,8 +59,11 @@ public class RemoteActivity extends AppCompatActivity {
     private TextView latencyText;
     private EditText textInput;
     private View touchpad;
+    private ImageView screenView;
 
-    private WebSocket socket;
+    private WebSocket socket;          // mouse and keyboard
+    private WebSocket screenSocket;    // live screen pictures
+    private final AtomicBoolean framePending = new AtomicBoolean(false);
     private volatile boolean authed = false;
     private volatile long pingSentAt = 0;
     private boolean active = false;
@@ -109,21 +117,33 @@ public class RemoteActivity extends AppCompatActivity {
         linkText = findViewById(R.id.linkText);
         latencyText = findViewById(R.id.latencyText);
         textInput = findViewById(R.id.textInput);
+        screenView = findViewById(R.id.screenView);
         touchpad = findViewById(R.id.touchpad);
         touchpad.setOnTouchListener(this::onTouchpad);
 
         findViewById(R.id.btnLeft).setOnClickListener(v -> sendClick("left"));
         findViewById(R.id.btnRight).setOnClickListener(v -> sendClick("right"));
         findViewById(R.id.btnSend).setOnClickListener(v -> sendTyped());
+        findViewById(R.id.btnStop).setOnClickListener(v -> finish());   // onPause closes both sockets
 
+        // single keys (must be in the backend whitelist)
         bindKey(R.id.keyEsc, "esc");
         bindKey(R.id.keyTab, "tab");
-        bindKey(R.id.keyBackspace, "backspace");
         bindKey(R.id.keyEnter, "enter");
+        bindKey(R.id.keyDel, "delete");
+        bindKey(R.id.keyBackspace, "backspace");
         bindKey(R.id.keyLeft, "left");
         bindKey(R.id.keyUp, "up");
         bindKey(R.id.keyDown, "down");
         bindKey(R.id.keyRight, "right");
+
+        // approved combos (must be in ALLOWED_COMBOS on the backend)
+        bindCombo(R.id.keyWin, "win");
+        bindCombo(R.id.keyAltTab, "alt+tab");
+        bindCombo(R.id.keyCopy, "ctrl+c");
+        bindCombo(R.id.keyPaste, "ctrl+v");
+        bindCombo(R.id.keyAll, "ctrl+a");
+        bindCombo(R.id.keyUndo, "ctrl+z");
 
         ready = true;
     }
@@ -273,11 +293,34 @@ public class RemoteActivity extends AppCompatActivity {
                 v -> sendRaw("{\"type\":\"key\",\"key\":\"" + key + "\"}"));
     }
 
+    private void bindCombo(int viewId, String name) {
+        findViewById(viewId).setOnClickListener(
+                v -> sendRaw("{\"type\":\"combo\",\"name\":\"" + name + "\"}"));
+    }
+
     private void sendRaw(String json) {
         WebSocket s = socket;
         if (s != null && authed) {
             s.send(json);
         }
+    }
+
+    // ------------------------------------------------------------ live screen
+
+    private void showFrame(ByteString bytes) {
+        // If the last picture is still being drawn, skip this one. The view never falls behind.
+        if (!framePending.compareAndSet(false, true)) {
+            return;
+        }
+        Bitmap bmp = BitmapFactory.decodeByteArray(bytes.toByteArray(), 0, bytes.size());
+        if (bmp == null) {
+            framePending.set(false);
+            return;
+        }
+        runOnUiThread(() -> {
+            screenView.setImageBitmap(bmp);
+            framePending.set(false);
+        });
     }
 
     // ------------------------------------------------------------ connection
@@ -287,11 +330,14 @@ public class RemoteActivity extends AppCompatActivity {
             return;
         }
         final int mySession = ++session;
+        closeSockets();
         authed = false;
 
         Request request;
+        Request screenRequest;
         try {
             request = new Request.Builder().url(server + "/ws/input").build();
+            screenRequest = new Request.Builder().url(server + "/ws/screen").build();
         } catch (IllegalArgumentException e) {
             setLink("Invalid saved server address");
             return;
@@ -304,14 +350,7 @@ public class RemoteActivity extends AppCompatActivity {
                 if (mySession != session) {
                     return;
                 }
-                try {
-                    JSONObject o = new JSONObject();
-                    o.put("type", "auth");
-                    o.put("token", token);
-                    ws.send(o.toString());
-                } catch (JSONException ignored) {
-                    // cannot happen with plain strings
-                }
+                sendAuth(ws);
             }
 
             @Override
@@ -333,7 +372,7 @@ public class RemoteActivity extends AppCompatActivity {
                     if (code == 1008) {
                         onRejected();
                     } else {
-                        setLink("Disconnected, reconnecting...");
+                        setLink("Reconnecting...");
                         scheduleReconnect();
                     }
                 });
@@ -351,6 +390,68 @@ public class RemoteActivity extends AppCompatActivity {
                 });
             }
         });
+
+        screenSocket = client.newWebSocket(screenRequest, new WebSocketListener() {
+            @Override
+            public void onOpen(WebSocket ws, Response response) {
+                if (mySession != session) {
+                    return;
+                }
+                sendAuth(ws);
+            }
+
+            @Override
+            public void onMessage(WebSocket ws, ByteString bytes) {
+                if (mySession != session) {
+                    return;
+                }
+                showFrame(bytes);
+            }
+
+            @Override
+            public void onMessage(WebSocket ws, String text) {
+                if (mySession != session) {
+                    return;
+                }
+                try {
+                    JSONObject o = new JSONObject(text);
+                    if ("error".equals(o.optString("type"))) {
+                        final String detail = o.optString("detail", "error");
+                        runOnUiThread(() -> setLink("Laptop says: " + detail));
+                    }
+                } catch (JSONException ignored) {
+                    // ignore malformed messages
+                }
+            }
+
+            @Override
+            public void onClosing(WebSocket ws, int code, String reason) {
+                ws.close(1000, null);
+                if (mySession != session || code == 1008) {
+                    return;     // a revoked device is handled by the input socket
+                }
+                runOnUiThread(RemoteActivity.this::scheduleReconnect);
+            }
+
+            @Override
+            public void onFailure(WebSocket ws, Throwable t, Response response) {
+                if (mySession != session) {
+                    return;
+                }
+                runOnUiThread(RemoteActivity.this::scheduleReconnect);
+            }
+        });
+    }
+
+    private void sendAuth(WebSocket ws) {
+        try {
+            JSONObject o = new JSONObject();
+            o.put("type", "auth");
+            o.put("token", token);
+            ws.send(o.toString());
+        } catch (JSONException ignored) {
+            // cannot happen with plain strings
+        }
     }
 
     private void handleMessage(String text) {
@@ -359,7 +460,7 @@ public class RemoteActivity extends AppCompatActivity {
             String type = o.optString("type");
             if ("auth_ok".equals(type)) {
                 authed = true;
-                runOnUiThread(() -> setLink("Connected"));
+                runOnUiThread(() -> setLink("Live"));
             } else if ("pong".equals(type)) {
                 final long ms = (System.nanoTime() - pingSentAt) / 1_000_000L;
                 runOnUiThread(() -> latencyText.setText(ms + " ms"));
@@ -372,15 +473,24 @@ public class RemoteActivity extends AppCompatActivity {
         }
     }
 
+    private void closeSockets() {
+        WebSocket a = socket;
+        socket = null;
+        if (a != null) {
+            a.close(1000, "restart");
+        }
+        WebSocket b = screenSocket;
+        screenSocket = null;
+        if (b != null) {
+            b.close(1000, "restart");
+        }
+    }
+
     private void disconnect() {
         session++;
         authed = false;
         handler.removeCallbacks(reconnector);
-        WebSocket s = socket;
-        socket = null;
-        if (s != null) {
-            s.close(1000, "leaving");
-        }
+        closeSockets();
     }
 
     private void scheduleReconnect() {

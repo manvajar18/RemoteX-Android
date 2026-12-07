@@ -239,7 +239,7 @@ public class DashboardActivity extends AppCompatActivity {
         }
         try {
             parser.accept(new JSONObject(body));
-            statusText.setText("Live, refreshing every 3 seconds");
+            statusText.setText("Live, every 3 s  |  " + linkLabel());
         } catch (JSONException e) {
             statusText.setText("Unexpected data from server");
         }
@@ -412,7 +412,7 @@ public class DashboardActivity extends AppCompatActivity {
     private void showSettings() {
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
-                .setMessage("Paired as " + store.getName() + "\n" + server)
+                .setMessage("Paired as " + store.getName() + "\n" + server + "\n" + linkLabel())
                 .setPositiveButton("My PCs", (dialog, which) ->
                         startActivity(new Intent(this, PcListActivity.class)))
                 .setNeutralButton("Remove this PC", (dialog, which) -> {
@@ -422,6 +422,11 @@ public class DashboardActivity extends AppCompatActivity {
                 })
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private String linkLabel() {
+        return server != null && server.startsWith("https://")
+                ? "Secure (HTTPS)" : "Not secure (HTTP)";
     }
 
     private void goToPairing(String message) {

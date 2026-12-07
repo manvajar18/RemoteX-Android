@@ -42,6 +42,9 @@
         <activity
             android:name=".RemoteActivity"
             android:exported="false" />
+        <activity
+            android:name=".PcListActivity"
+            android:exported="false" />
 
     </application>
 

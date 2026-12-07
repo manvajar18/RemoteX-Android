@@ -22,9 +22,12 @@
             android:orientation="horizontal">
 
             <FrameLayout
+                android:id="@+id/btnPcs"
                 android:layout_width="52dp"
                 android:layout_height="52dp"
-                android:background="@drawable/bg_card">
+                android:background="@drawable/bg_card"
+                android:clickable="true"
+                android:focusable="true">
 
                 <ImageView
                     android:layout_width="match_parent"

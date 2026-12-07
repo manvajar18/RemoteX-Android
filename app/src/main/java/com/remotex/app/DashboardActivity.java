@@ -22,7 +22,6 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -65,7 +64,9 @@ public class DashboardActivity extends AppCompatActivity {
     private android.widget.LinearLayout processList;
     private Metric cpu, ram, disk, temp;
 
-    /** One small card: icon, name, big value, bar, sub text and wave chart. */
+    /**
+     * One small card: icon, name, big value, bar, sub text and wave chart.
+     */
     private static class Metric {
         final TextView value, sub;
         final ProgressBar bar;
@@ -148,6 +149,8 @@ public class DashboardActivity extends AppCompatActivity {
 
         findViewById(R.id.btnAlerts).setOnClickListener(v -> showAlerts());
         findViewById(R.id.btnSettings).setOnClickListener(v -> showSettings());
+        findViewById(R.id.btnPcs).setOnClickListener(v ->
+                startActivity(new Intent(this, PcListActivity.class)));
         viewAllText.setOnClickListener(v -> {
             showAll = !showAll;
             viewAllText.setText(showAll ? "Show less" : "View All →");
@@ -285,7 +288,9 @@ public class DashboardActivity extends AppCompatActivity {
         showHealth(cpuPercent, ramPercent, diskPercent);
     }
 
-    /** Prefers the C drive, otherwise the first disk. */
+    /**
+     * Prefers the C drive, otherwise the first disk.
+     */
     private JSONObject pickDisk(JSONArray disks) throws JSONException {
         for (int i = 0; i < disks.length(); i++) {
             JSONObject d = disks.getJSONObject(i);
@@ -296,7 +301,9 @@ public class DashboardActivity extends AppCompatActivity {
         return disks.length() > 0 ? disks.getJSONObject(0) : null;
     }
 
-    /** Starts at 100 and loses points when CPU or RAM is above 50% or the disk above 70%. */
+    /**
+     * Starts at 100 and loses points when CPU or RAM is above 50% or the disk above 70%.
+     */
     private void showHealth(double cpuP, double ramP, double diskP) {
         double penalty = Math.max(0, cpuP - 50) * 0.5
                 + Math.max(0, ramP - 50) * 0.5
@@ -406,18 +413,22 @@ public class DashboardActivity extends AppCompatActivity {
         new AlertDialog.Builder(this)
                 .setTitle("Settings")
                 .setMessage("Paired as " + store.getName() + "\n" + server)
-                .setPositiveButton("Disconnect", (dialog, which) -> {
+                .setPositiveButton("My PCs", (dialog, which) ->
+                        startActivity(new Intent(this, PcListActivity.class)))
+                .setNeutralButton("Remove this PC", (dialog, which) -> {
                     handler.removeCallbacks(poller);
                     store.clear();
-                    goToPairing("Disconnected. Pair again to reconnect.");
+                    goToPairing("PC removed. Pair again to reconnect.");
                 })
                 .setNegativeButton("Close", null)
                 .show();
     }
 
     private void goToPairing(String message) {
-        Intent intent = new Intent(this, PairingActivity.class);
-        if (message != null) {
+        // If another PC is still saved, go to its dashboard instead of the pairing screen
+        Class<?> next = store.isPaired() ? DashboardActivity.class : PairingActivity.class;
+        Intent intent = new Intent(this, next);
+        if (message != null && next == PairingActivity.class) {
             intent.putExtra("message", message);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);

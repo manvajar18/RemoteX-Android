@@ -512,8 +512,9 @@ public class RemoteActivity extends AppCompatActivity {
     }
 
     private void goToPairing(String message) {
-        Intent intent = new Intent(this, PairingActivity.class);
-        if (message != null) {
+        Class<?> next = store.isPaired() ? DashboardActivity.class : PairingActivity.class;
+        Intent intent = new Intent(this, next);
+        if (message != null && next == PairingActivity.class) {
             intent.putExtra("message", message);
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);

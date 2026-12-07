@@ -3,21 +3,26 @@ package com.remotex.app;
 import android.annotation.SuppressLint;
 import android.content.Intent;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.widget.Button;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.widget.ImageView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -30,6 +35,16 @@ public class DashboardActivity extends AppCompatActivity {
 
     private static final long REFRESH_MS = 3000;
 
+    private static final int GREEN = 0xFF4ADE80;
+    private static final int CYAN = 0xFF22D3EE;
+    private static final int BLUE = 0xFF3B82F6;
+    private static final int PURPLE = 0xFFA78BFA;
+    private static final int ORANGE = 0xFFFB923C;
+    private static final int AMBER = 0xFFFBBF24;
+    private static final int RED = 0xFFF87171;
+    private static final int TRACK = 0xFF1B2B52;
+    private static final int[] LETTER_COLORS = {BLUE, PURPLE, GREEN, ORANGE, CYAN, RED};
+
     private final OkHttpClient client = new OkHttpClient.Builder()
             .callTimeout(5, TimeUnit.SECONDS)
             .build();
@@ -39,22 +54,52 @@ public class DashboardActivity extends AppCompatActivity {
     private String server;
     private String token;
     private boolean ready = false;
+    private boolean showAll = false;
+    private JSONArray lastAlerts = new JSONArray();
 
-    private TextView serverText;
-    private TextView statusText;
-    private TextView cpuText;
-    private TextView ramText;
-    private TextView diskText;
-    private TextView batteryText;
-    private ProgressBar cpuBar;
-    private ProgressBar ramBar;
-    private ProgressBar diskBar;
-    private ProgressBar batteryBar;
+    private TextView statusText, healthText, pillText, pillDescription;
+    private TextView downText, upText, liveText, viewAllText;
+    private View alertDot, pill;
+    private CircularGauge gauge;
+    private Sparkline sparkHealth, sparkDown, sparkUp;
+    private android.widget.LinearLayout processList;
+    private Metric cpu, ram, disk, temp;
+
+    /** One small card: icon, name, big value, bar, sub text and wave chart. */
+    private static class Metric {
+        final TextView value, sub;
+        final ProgressBar bar;
+        final Sparkline spark;
+        final int accent;
+
+        Metric(View card, int icon, String label, int accent) {
+            this.accent = accent;
+            ImageView iconView = card.findViewById(R.id.metricIcon);
+            iconView.setImageResource(icon);
+            iconView.setColorFilter(accent);
+            ((TextView) card.findViewById(R.id.metricLabel)).setText(label);
+            value = card.findViewById(R.id.metricValue);
+            sub = card.findViewById(R.id.metricSub);
+            bar = card.findViewById(R.id.metricBar);
+            spark = card.findViewById(R.id.metricSpark);
+            spark.setColor(accent);
+            bar.setProgressBackgroundTintList(ColorStateList.valueOf(TRACK));
+            bar.setProgressTintList(ColorStateList.valueOf(accent));
+        }
+
+        void show(String valueText, String subText, double percent) {
+            value.setText(valueText);
+            sub.setText(subText);
+            bar.setProgress((int) Math.round(percent));
+            int color = percent >= 90 ? RED : accent;          // turns red when nearly full
+            bar.setProgressTintList(ColorStateList.valueOf(color));
+        }
+    }
 
     private final Runnable poller = new Runnable() {
         @Override
         public void run() {
-            fetchStats();
+            refresh();
             handler.postDelayed(this, REFRESH_MS);
         }
     };
@@ -74,28 +119,39 @@ public class DashboardActivity extends AppCompatActivity {
         setContentView(R.layout.activity_dashboard);
         BottomBar.attach(this, BottomBar.HEALTH);
 
-        serverText = findViewById(R.id.tvServer);
         statusText = findViewById(R.id.tvStatus);
-        cpuText = findViewById(R.id.tvCpu);
-        ramText = findViewById(R.id.tvRam);
-        diskText = findViewById(R.id.tvDisk);
-        batteryText = findViewById(R.id.tvBattery);
-        cpuBar = findViewById(R.id.pbCpu);
-        ramBar = findViewById(R.id.pbRam);
-        diskBar = findViewById(R.id.pbDisk);
-        batteryBar = findViewById(R.id.pbBattery);
+        healthText = findViewById(R.id.tvHealth);
+        pill = findViewById(R.id.tvPill);
+        pillText = findViewById(R.id.tvPill);
+        pillDescription = findViewById(R.id.tvPillText);
+        gauge = findViewById(R.id.gauge);
+        sparkHealth = findViewById(R.id.sparkHealth);
+        alertDot = findViewById(R.id.alertDot);
+        downText = findViewById(R.id.tvDown);
+        upText = findViewById(R.id.tvUp);
+        liveText = findViewById(R.id.tvLive);
+        sparkDown = findViewById(R.id.sparkDown);
+        sparkUp = findViewById(R.id.sparkUp);
+        viewAllText = findViewById(R.id.tvViewAll);
+        processList = findViewById(R.id.processList);
 
-        serverText.setText("Paired as " + store.getName() + "\n" + server);
+        cpu = new Metric(findViewById(R.id.cardCpu), R.drawable.ic_cpu, "CPU Usage", GREEN);
+        ram = new Metric(findViewById(R.id.cardRam), R.drawable.ic_ram, "RAM Usage", BLUE);
+        disk = new Metric(findViewById(R.id.cardDisk), R.drawable.ic_storage, "Storage", PURPLE);
+        temp = new Metric(findViewById(R.id.cardTemp), R.drawable.ic_thermo, "Temperature", ORANGE);
 
-        Button remoteButton = findViewById(R.id.btnRemote);
-        remoteButton.setOnClickListener(v ->
-                startActivity(new Intent(DashboardActivity.this, RemoteActivity.class)));
+        sparkHealth.setColor(BLUE);
+        sparkDown.setColor(0xFF38BDF8);
+        sparkUp.setColor(PURPLE);
+        sparkDown.setAutoRange(true);       // network speed has no fixed maximum
+        sparkUp.setAutoRange(true);
 
-        Button disconnectButton = findViewById(R.id.btnDisconnect);
-        disconnectButton.setOnClickListener(v -> {
-            handler.removeCallbacks(poller);
-            store.clear();
-            goToPairing("Disconnected. Pair again to reconnect.");
+        findViewById(R.id.btnAlerts).setOnClickListener(v -> showAlerts());
+        findViewById(R.id.btnSettings).setOnClickListener(v -> showSettings());
+        viewAllText.setOnClickListener(v -> {
+            showAll = !showAll;
+            viewAllText.setText(showAll ? "Show less" : "View All →");
+            fetchProcesses();
         });
 
         ready = true;
@@ -115,21 +171,28 @@ public class DashboardActivity extends AppCompatActivity {
         handler.removeCallbacks(poller);
     }
 
-    private void goToPairing(String message) {
-        Intent intent = new Intent(this, PairingActivity.class);
-        if (message != null) {
-            intent.putExtra("message", message);
-        }
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        startActivity(intent);
-        finish();
+    // ------------------------------------------------------------ data
+
+    private void refresh() {
+        get("/pc/overview", this::showOverview);
+        get("/pc/network", this::showNetwork);
+        fetchProcesses();
     }
 
-    private void fetchStats() {
+    private void fetchProcesses() {
+        int limit = showAll ? 15 : 5;
+        get("/pc/processes?sort=cpu&limit=" + limit, this::showProcesses);
+    }
+
+    private interface Parser {
+        void accept(JSONObject json) throws JSONException;
+    }
+
+    private void get(String path, Parser parser) {
         Request request;
         try {
             request = new Request.Builder()
-                    .url(server + "/system/stats")
+                    .url(server + path)
                     .header("Authorization", "Bearer " + token)
                     .build();
         } catch (IllegalArgumentException e) {
@@ -152,16 +215,15 @@ public class DashboardActivity extends AppCompatActivity {
                 final int code = response.code();
                 final String body = response.body() != null ? response.body().string() : "";
                 response.close();
-                runOnUiThread(() -> handleResponse(code, body));
+                runOnUiThread(() -> handle(code, body, parser));
             }
         });
     }
 
-    private void handleResponse(int code, String body) {
+    private void handle(int code, String body, Parser parser) {
         if (isFinishing()) {
             return;
         }
-
         if (code == 401) {
             handler.removeCallbacks(poller);
             store.clear();
@@ -172,39 +234,194 @@ public class DashboardActivity extends AppCompatActivity {
             statusText.setText("Server error: " + code);
             return;
         }
-
         try {
-            JSONObject json = new JSONObject(body);
-
-            show(cpuText, cpuBar, "CPU", json.getDouble("cpu_percent"));
-            show(ramText, ramBar, "RAM", json.getDouble("ram_percent"));
-            show(diskText, diskBar, "Disk (C:)", json.getDouble("disk_percent"));
-
-            if (json.isNull("battery_percent")) {
-                batteryText.setText("Battery: not available");
-                batteryBar.setProgress(0);
-            } else {
-                double battery = json.getDouble("battery_percent");
-                boolean charging = json.optBoolean("charging", false);
-                show(batteryText, batteryBar,
-                        "Battery" + (charging ? " (charging)" : ""), battery);
-                int color = battery < 20 ? Color.parseColor("#F87171")
-                        : battery < 50 ? Color.parseColor("#FBBF24")
-                        : Color.parseColor("#4ADE80");
-                batteryBar.setProgressTintList(ColorStateList.valueOf(color));
-            }
+            parser.accept(new JSONObject(body));
             statusText.setText("Live, refreshing every 3 seconds");
         } catch (JSONException e) {
             statusText.setText("Unexpected data from server");
         }
     }
 
-    private void show(TextView label, ProgressBar bar, String name, double percent) {
-        label.setText(name + ": " + Math.round(percent) + "%");
-        bar.setProgress((int) Math.round(percent));
-        int color = percent >= 85 ? Color.parseColor("#F87171")
-                : percent >= 60 ? Color.parseColor("#FBBF24")
-                : Color.parseColor("#4ADE80");
-        bar.setProgressTintList(ColorStateList.valueOf(color));
+    // ------------------------------------------------------------ screens parts
+
+    private void showOverview(JSONObject o) throws JSONException {
+        double cpuPercent = o.getJSONObject("cpu").getDouble("percent");
+        JSONObject mem = o.getJSONObject("memory");
+        double ramPercent = mem.getDouble("percent");
+
+        cpu.show(Math.round(cpuPercent) + "%", "", cpuPercent);
+        cpu.spark.add((float) cpuPercent);
+
+        ram.show(Math.round(ramPercent) + "%",
+                String.format(Locale.US, "%.1f GB / %.1f GB",
+                        mem.getDouble("used_gb"), mem.getDouble("total_gb")),
+                ramPercent);
+        ram.spark.add((float) ramPercent);
+
+        JSONObject d = pickDisk(o.getJSONArray("disks"));
+        double diskPercent = 0;
+        if (d != null) {
+            diskPercent = d.getDouble("percent");
+            String name = d.getString("mountpoint").replace("\\", "").replace("/", "");
+            disk.show(Math.round(diskPercent) + "%",
+                    String.format(Locale.US, "%s: %.0f GB / %.0f GB",
+                            name.isEmpty() ? "Disk" : name,
+                            d.getDouble("used_gb"), d.getDouble("total_gb")),
+                    diskPercent);
+            disk.spark.add((float) diskPercent);
+        }
+
+        if (o.isNull("temperature_c")) {
+            temp.show("N/A", "Not available on Windows", 0);
+        } else {
+            double t = o.getDouble("temperature_c");
+            temp.show(Math.round(t) + "°C", "", Math.min(100, t));
+            temp.spark.add((float) t);
+        }
+
+        lastAlerts = o.getJSONArray("alerts");
+        alertDot.setVisibility(lastAlerts.length() > 0 ? View.VISIBLE : View.GONE);
+
+        showHealth(cpuPercent, ramPercent, diskPercent);
+    }
+
+    /** Prefers the C drive, otherwise the first disk. */
+    private JSONObject pickDisk(JSONArray disks) throws JSONException {
+        for (int i = 0; i < disks.length(); i++) {
+            JSONObject d = disks.getJSONObject(i);
+            if (d.getString("mountpoint").toUpperCase(Locale.US).startsWith("C")) {
+                return d;
+            }
+        }
+        return disks.length() > 0 ? disks.getJSONObject(0) : null;
+    }
+
+    /** Starts at 100 and loses points when CPU or RAM is above 50% or the disk above 70%. */
+    private void showHealth(double cpuP, double ramP, double diskP) {
+        double penalty = Math.max(0, cpuP - 50) * 0.5
+                + Math.max(0, ramP - 50) * 0.5
+                + Math.max(0, diskP - 70) * 0.5;
+        int score = (int) Math.round(Math.max(0, 100 - penalty));
+
+        healthText.setText(score + "%");
+        gauge.setValue(score);
+        sparkHealth.add(score);
+
+        int color;
+        String title;
+        String text;
+        if (score >= 80) {
+            color = GREEN;
+            title = "✔  PC is Healthy!";
+            text = "Your system is running smoothly.";
+            gauge.setColors(GREEN, CYAN, BLUE);
+        } else if (score >= 60) {
+            color = AMBER;
+            title = "!  Needs attention";
+            text = "Some parts are working hard.";
+            gauge.setColors(AMBER);
+        } else {
+            color = RED;
+            title = "!  Heavy load";
+            text = "Close some apps to free resources.";
+            gauge.setColors(RED);
+        }
+        pillText.setText(title);
+        pillText.setTextColor(color);
+        pill.setBackgroundTintList(ColorStateList.valueOf((color & 0x00FFFFFF) | 0x33000000));
+        pillDescription.setText(text);
+    }
+
+    private void showNetwork(JSONObject o) throws JSONException {
+        if (!o.getBoolean("speeds_ready")) {
+            downText.setText("--");
+            upText.setText("--");
+            return;
+        }
+        double down = o.getDouble("down_bytes_per_s");
+        double up = o.getDouble("up_bytes_per_s");
+        downText.setText(speed(down));
+        upText.setText(speed(up));
+        sparkDown.add((float) down);
+        sparkUp.add((float) up);
+    }
+
+    private static String speed(double bytesPerSecond) {
+        if (bytesPerSecond >= 1024 * 1024) {
+            return String.format(Locale.US, "%.2f MB/s", bytesPerSecond / (1024 * 1024));
+        }
+        if (bytesPerSecond >= 1024) {
+            return String.format(Locale.US, "%.1f KB/s", bytesPerSecond / 1024);
+        }
+        return Math.round(bytesPerSecond) + " B/s";
+    }
+
+    private void showProcesses(JSONObject o) throws JSONException {
+        JSONArray list = o.getJSONArray("processes");
+        processList.removeAllViews();
+        LayoutInflater inflater = LayoutInflater.from(this);
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject p = list.getJSONObject(i);
+            String name = p.getString("name");
+            View row = inflater.inflate(R.layout.item_process, processList, false);
+
+            TextView letter = row.findViewById(R.id.procLetter);
+            letter.setText(name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase(Locale.US));
+            int color = LETTER_COLORS[Math.abs(name.toLowerCase(Locale.US).hashCode()) % LETTER_COLORS.length];
+            letter.setBackgroundTintList(ColorStateList.valueOf(color));
+
+            ((TextView) row.findViewById(R.id.procName)).setText(name);
+            ((TextView) row.findViewById(R.id.procCpu)).setText(
+                    String.format(Locale.US, "%.1f%% CPU", p.getDouble("cpu_percent")));
+            ((TextView) row.findViewById(R.id.procMem)).setText(
+                    Math.round(p.getDouble("memory_mb")) + " MB");
+            processList.addView(row);
+        }
+    }
+
+    // ------------------------------------------------------------ dialogs
+
+    private void showAlerts() {
+        String message;
+        if (lastAlerts.length() == 0) {
+            message = "No alerts. Everything looks fine.";
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < lastAlerts.length(); i++) {
+                JSONObject a = lastAlerts.optJSONObject(i);
+                if (a != null) {
+                    sb.append("• ").append(a.optString("message")).append("\n");
+                }
+            }
+            message = sb.toString().trim();
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Alerts")
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    private void showSettings() {
+        new AlertDialog.Builder(this)
+                .setTitle("Settings")
+                .setMessage("Paired as " + store.getName() + "\n" + server)
+                .setPositiveButton("Disconnect", (dialog, which) -> {
+                    handler.removeCallbacks(poller);
+                    store.clear();
+                    goToPairing("Disconnected. Pair again to reconnect.");
+                })
+                .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void goToPairing(String message) {
+        Intent intent = new Intent(this, PairingActivity.class);
+        if (message != null) {
+            intent.putExtra("message", message);
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        startActivity(intent);
+        finish();
     }
 }

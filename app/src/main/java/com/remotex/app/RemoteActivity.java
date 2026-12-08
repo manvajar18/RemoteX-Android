@@ -64,6 +64,14 @@ public class RemoteActivity extends AppCompatActivity {
     private WebSocket socket;          // mouse and keyboard
     private WebSocket screenSocket;    // live screen pictures
     private final AtomicBoolean framePending = new AtomicBoolean(false);
+
+    private volatile boolean screenAuthed = false;
+    private int autoLevel = -1;          // -1 = the laptop default until the first measurement
+    private int pendingLevel = -1;
+    private int pendingCount = 0;
+    private static final int[] LEVEL_WIDTH = {1280, 1024, 800};
+    private static final int[] LEVEL_JPEG = {70, 60, 45};
+    private static final int[] LEVEL_FPS = {12, 10, 8};
     private volatile boolean authed = false;
     private volatile long pingSentAt = 0;
     private boolean active = false;
@@ -324,6 +332,37 @@ public class RemoteActivity extends AppCompatActivity {
         });
     }
 
+    /** Chooses a picture quality from the measured ping. Changes only after 3 pings in a row. */
+    private void adapt(long ms) {
+        int level = ms < 60 ? 0 : ms < 150 ? 1 : 2;
+        if (level == autoLevel) {
+            pendingLevel = -1;
+            pendingCount = 0;
+            return;
+        }
+        if (level != pendingLevel) {
+            pendingLevel = level;
+            pendingCount = 1;
+            return;
+        }
+        if (++pendingCount >= 3) {
+            autoLevel = level;
+            pendingLevel = -1;
+            pendingCount = 0;
+            sendQualityConfig();
+        }
+    }
+
+    private void sendQualityConfig() {
+        WebSocket s = screenSocket;
+        if (s == null || !screenAuthed || autoLevel < 0) {
+            return;
+        }
+        s.send("{\"type\":\"config\",\"width\":" + LEVEL_WIDTH[autoLevel]
+                + ",\"quality\":" + LEVEL_JPEG[autoLevel]
+                + ",\"fps\":" + LEVEL_FPS[autoLevel] + "}");
+    }
+
     // ------------------------------------------------------------ connection
 
     private void connect() {
@@ -392,6 +431,8 @@ public class RemoteActivity extends AppCompatActivity {
             }
         });
 
+        // ===== FIXED: listener for the live screen pictures =====
+        screenAuthed = false;
         screenSocket = client.newWebSocket(screenRequest, new WebSocketListener() {
             @Override
             public void onOpen(WebSocket ws, Response response) {
@@ -401,6 +442,29 @@ public class RemoteActivity extends AppCompatActivity {
                 sendAuth(ws);
             }
 
+            // Text messages from the laptop (auth_ok, screen_info, errors)
+            @Override
+            public void onMessage(WebSocket ws, String text) {
+                if (mySession != session) {
+                    return;
+                }
+                try {
+                    JSONObject o = new JSONObject(text);
+                    String type = o.optString("type");
+                    if ("auth_ok".equals(type)) {
+                        screenAuthed = true;          // NEW: the screen socket is now logged in
+                        sendQualityConfig();
+                    } else if ("error".equals(type)) {
+                        final String detail = o.optString("detail", "error");
+                        runOnUiThread(() -> setLink("Laptop says: " + detail));
+                    }
+                } catch (JSONException ignored) {
+                    // ignore malformed messages
+                }
+            }
+
+            // NEW: the live pictures arrive as BINARY messages. This method was missing,
+            // so every picture was thrown away and the screen box stayed empty.
             @Override
             public void onMessage(WebSocket ws, ByteString bytes) {
                 if (mySession != session) {
@@ -410,25 +474,13 @@ public class RemoteActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onMessage(WebSocket ws, String text) {
+            public void onClosing(WebSocket ws, int code, String reason) {
+                ws.close(1000, null);
                 if (mySession != session) {
                     return;
                 }
-                try {
-                    JSONObject o = new JSONObject(text);
-                    if ("error".equals(o.optString("type"))) {
-                        final String detail = o.optString("detail", "error");
-                        runOnUiThread(() -> setLink("Laptop says: " + detail));
-                    }
-                } catch (JSONException ignored) {
-                    // ignore malformed messages
-                }
-            }
-
-            @Override
-            public void onClosing(WebSocket ws, int code, String reason) {
-                ws.close(1000, null);
-                if (mySession != session || code == 1008) {
+                screenAuthed = false;
+                if (code == 1008) {
                     return;     // a revoked device is handled by the input socket
                 }
                 runOnUiThread(RemoteActivity.this::scheduleReconnect);
@@ -439,6 +491,7 @@ public class RemoteActivity extends AppCompatActivity {
                 if (mySession != session) {
                     return;
                 }
+                screenAuthed = false;
                 runOnUiThread(RemoteActivity.this::scheduleReconnect);
             }
         });
@@ -464,7 +517,10 @@ public class RemoteActivity extends AppCompatActivity {
                 runOnUiThread(() -> setLink("Live"));
             } else if ("pong".equals(type)) {
                 final long ms = (System.nanoTime() - pingSentAt) / 1_000_000L;
-                runOnUiThread(() -> latencyText.setText(ms + " ms"));
+                runOnUiThread(() -> {
+                    latencyText.setText(ms + " ms");
+                    adapt(ms);
+                });
             } else if ("error".equals(type)) {
                 final String detail = o.optString("detail", "error");
                 runOnUiThread(() -> setLink("Laptop says: " + detail));
@@ -475,6 +531,7 @@ public class RemoteActivity extends AppCompatActivity {
     }
 
     private void closeSockets() {
+        screenAuthed = false;      // NEW
         WebSocket a = socket;
         socket = null;
         if (a != null) {

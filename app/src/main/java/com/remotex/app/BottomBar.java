@@ -13,11 +13,12 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
-/** Adds the Health / Remote bar under a screen. Call attach() once, right after setContentView(). */
+/** Adds the Health / Remote / Assistant bar under a screen. Call attach() right after setContentView(). */
 public final class BottomBar {
 
     public static final int HEALTH = 0;
     public static final int REMOTE = 1;
+    public static final int ASSISTANT = 2;
 
     private static final int ACTIVE = 0xFF4ADE80;   // green
     private static final int IDLE = 0xFF94A3B8;     // grey
@@ -34,7 +35,6 @@ public final class BottomBar {
         View content = root.getChildAt(0);
         root.removeView(content);
 
-        // A vertical box: the old screen on top (takes all free space), the bar at the bottom
         LinearLayout wrapper = new LinearLayout(activity);
         wrapper.setOrientation(LinearLayout.VERTICAL);
         wrapper.setBackgroundColor(BACKGROUND);
@@ -46,7 +46,6 @@ public final class BottomBar {
         root.addView(wrapper, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Keep everything clear of the status bar, the navigation bar and the keyboard
         ViewCompat.setOnApplyWindowInsetsListener(wrapper, (v, insets) -> {
             Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
@@ -60,6 +59,7 @@ public final class BottomBar {
 
         style(bar, R.id.iconHealth, R.id.labelHealth, selected == HEALTH);
         style(bar, R.id.iconRemote, R.id.labelRemote, selected == REMOTE);
+        style(bar, R.id.iconAssistant, R.id.labelAssistant, selected == ASSISTANT);
 
         bar.findViewById(R.id.tabHealth).setOnClickListener(v -> {
             if (selected != HEALTH) {
@@ -71,9 +71,20 @@ public final class BottomBar {
         });
         bar.findViewById(R.id.tabRemote).setOnClickListener(v -> {
             if (selected != REMOTE) {
-                activity.startActivity(new Intent(activity, RemoteActivity.class));
+                openTab(activity, RemoteActivity.class);
             }
         });
+        bar.findViewById(R.id.tabAssistant).setOnClickListener(v -> {
+            if (selected != ASSISTANT) {
+                openTab(activity, AssistantActivity.class);
+            }
+        });
+    }
+
+    private static void openTab(Activity activity, Class<?> target) {
+        Intent intent = new Intent(activity, target);
+        intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);   // reuse the screen if it already exists
+        activity.startActivity(intent);
     }
 
     private static void style(View bar, int iconId, int labelId, boolean active) {

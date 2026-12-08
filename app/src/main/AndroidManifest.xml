@@ -45,6 +45,9 @@
         <activity
             android:name=".PcListActivity"
             android:exported="false" />
+        <activity
+            android:name=".AssistantActivity"
+            android:exported="false" />
 
     </application>
 

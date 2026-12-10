@@ -161,6 +161,13 @@ public class DashboardActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        BottomBar.slideIn(this, intent, BottomBar.HEALTH);
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (ready) {
